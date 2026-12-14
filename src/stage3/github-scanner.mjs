@@ -1,0 +1,344 @@
+/**
+ * GitHub / GitLab Pre-Download Safety Scanner (Read-only static analysis + Trivy fs)
+ * Never executes any code or git hooks from the scanned repository.
+ * Always deletes the temporary shallow clone immediately inside `finally`.
+ */
+
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { validateRepoUrl, detectEngineStatus } from '../stage2/orchestrator.mjs';
+
+const execFileAsync = promisify(execFile);
+
+const MAX_FILES_TO_SCAN = 600;
+const MAX_FILE_BYTES = 262_144; // 256KB per source file
+
+const EXECUTABLE_EXTENSIONS = new Set([
+  '.exe', '.dll', '.bat', '.cmd', '.ps1', '.vbs', '.msi', '.scr', '.com', '.pif', '.jar', '.dylib', '.so',
+]);
+
+const CODE_EXTENSIONS = new Set([
+  '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.sh', '.bash', '.zsh',
+  '.ps1', '.bat', '.cmd', '.rb', '.php', '.go', '.rs', '.java', '.yml', '.yaml', '.json', '.toml',
+]);
+
+const SUSPICIOUS_PATTERNS = [
+  {
+    id: 'remote-pipe-shell',
+    severity: 'critical',
+    category: '원격 스크립트 즉시 실행',
+    title: '외부 URL을 내려받아 셸로 바로 실행하는 패턴 감지',
+    rx: /(?:curl|wget)[^\n|]{3,160}\|\s*(?:sh|bash|zsh|python|node)\b|(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)[^\n|]{3,160}\|\s*(?:iex|Invoke-Expression)\b/i,
+    remediation: '외부 URL의 내용을 직접 열람하기 전에는 절대 실행하지 마세요.',
+  },
+  {
+    id: 'powershell-encoded',
+    severity: 'critical',
+    category: '난독화 PowerShell 실행',
+    title: '인코딩된 PowerShell 명령(-EncodedCommand) 감지',
+    rx: /powershell(?:\.exe)?[^\n]{0,100}(?:-e\b|-enc\b|-encodedcommand\b)/i,
+    remediation: 'Base64로 숨겨진 명령을 디코딩해 내용을 직접 확인하기 전에는 실행하지 마세요.',
+  },
+  {
+    id: 'obfuscated-eval',
+    severity: 'high',
+    category: '난독화 코드 실행',
+    title: 'Base64/문자열 디코딩 후 동적 실행(eval/exec) 패턴 감지',
+    rx: /(?:eval|Function)\s*\(\s*(?:atob|Buffer\.from)\s*\(|exec\s*\(\s*base64\.b64decode\s*\(/i,
+    remediation: '정상 오픈소스에서는 드문 난독화 패턴입니다. 해당 라인을 직접 확인하세요.',
+  },
+  {
+    id: 'webhook-exfil',
+    severity: 'high',
+    category: '외부 웹훅 정보 전송 의심',
+    title: 'Discord/Telegram 웹훅 URL 하드코딩 감지',
+    rx: /https?:\/\/(?:discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot[0-9]+:[A-Za-z0-9_-]+)/i,
+    remediation: '알림용 공식 기능이 아니라면 PC 정보 유출 통로일 수 있으니 반드시 코드를 확인하세요.',
+  },
+  {
+    id: 'credential-theft-paths',
+    severity: 'high',
+    category: '민감 자격증명 경로 접근',
+    title: '브라우저 비밀번호·SSH 키·AWS 자격증명 파일 접근 패턴 감지',
+    rx: /(?:Login Data|Local State|\.aws\/credentials|\.ssh\/id_rsa|\.kube\/config|wallet\.dat)/i,
+    remediation: '보안 도구·백업 도구가 아닌데 사용자 자격증명 경로에 접근한다면 정보 탈취 위험이 높습니다.',
+  },
+];
+
+/**
+ * Pure static analyzer for a single file's content (easy to unit test).
+ */
+export function scanSourceContent(relPath, content) {
+  const findings = [];
+  const text = String(content || '');
+  const lowerPath = relPath.toLowerCase();
+
+  // 1. Check package.json lifecycle install hooks
+  if (lowerPath === 'package.json' || lowerPath.endsWith('/package.json')) {
+    try {
+      const pkg = JSON.parse(text);
+      const scripts = pkg.scripts || {};
+      for (const hook of ['preinstall', 'install', 'postinstall', 'prepare']) {
+        if (typeof scripts[hook] === 'string' && scripts[hook].trim()) {
+          const cmd = scripts[hook].trim();
+          const isRisky = /(?:curl|wget|powershell|cmd|bash|sh |node -e|python|http:|https:)/i.test(cmd);
+          findings.push({
+            severity: isRisky ? 'high' : 'medium',
+            category: '설치 시 자동 실행 스크립트',
+            title: `package.json에 '${hook}' 자동 실행 훅이 포함되어 있습니다`,
+            location: relPath,
+            evidence: `${hook}: ${cmd.slice(0, 140)}`,
+            remediation: 'npm install 시 자동 실행됩니다. 설치 전 해당 명령이 안전한지 확인하거나 `npm install --ignore-scripts`를 사용하세요.',
+          });
+        }
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
+  // 2. Check setup.py install-time command execution
+  if (lowerPath === 'setup.py' || lowerPath.endsWith('/setup.py')) {
+    if (/(?:os\.system|subprocess\.(?:Popen|run|call|check_output)|urllib\.request\.urlopen)/i.test(text)) {
+      findings.push({
+        severity: 'high',
+        category: '설치 시 자동 실행 스크립트',
+        title: 'setup.py 내부에 시스템 명령 실행 또는 외부 네트워크 호출 코드가 있습니다',
+        location: relPath,
+        evidence: 'setup.py 내 os.system / subprocess / urlopen 감지',
+        remediation: 'pip install 시 실행될 수 있으므로 setup.py 코드를 직접 확인한 뒤 설치하세요.',
+      });
+    }
+  }
+
+  // 3. Suspicious static code patterns (skip obvious doc/test files for lower noise)
+  const isDocOrTest = /(?:^|\/)(?:readme|docs?|tests?|__tests__|spec|fixtures?)(?:\/|\.)/i.test(lowerPath);
+  if (!isDocOrTest) {
+    for (const pat of SUSPICIOUS_PATTERNS) {
+      const m = text.match(pat.rx);
+      if (m) {
+        findings.push({
+          severity: pat.severity,
+          category: pat.category,
+          title: pat.title,
+          location: relPath,
+          evidence: m[0].slice(0, 140),
+          remediation: pat.remediation,
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+async function walkRepoFiles(rootDir) {
+  const codeFiles = [];
+  const executables = [];
+  let totalFiles = 0;
+
+  async function walk(currentDir) {
+    if (totalFiles >= MAX_FILES_TO_SCAN * 3) return;
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.venv') {
+        continue;
+      }
+      const fullPath = path.join(currentDir, entry.name);
+      const relPath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+      } else if (entry.isFile()) {
+        totalFiles += 1;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (EXECUTABLE_EXTENSIONS.has(ext)) {
+          executables.push(relPath);
+        }
+        if (CODE_EXTENSIONS.has(ext) && codeFiles.length < MAX_FILES_TO_SCAN && !entry.name.endsWith('.min.js')) {
+          codeFiles.push({ fullPath, relPath });
+        }
+      }
+    }
+  }
+
+  await walk(rootDir);
+  return { codeFiles, executables, totalFiles };
+}
+
+async function runTrivyOnClonedDir(cloneDir, repoUrl) {
+  const engines = await detectEngineStatus();
+  const trivy = engines.engines.find((e) => e.id === 'trivy');
+  if (!trivy || !trivy.installed) {
+    return { status: 'skipped', message: 'Trivy 미설치', findings: [] };
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      trivy.path || 'trivy',
+      ['fs', '--scanners', 'vuln,secret', '--severity', 'HIGH,CRITICAL', '--format', 'json', '--quiet', cloneDir],
+      { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 }
+    );
+    const parsed = JSON.parse(stdout || '{}');
+    const findings = [];
+    for (const res of parsed.Results || []) {
+      const target = res.Target || repoUrl;
+      for (const v of res.Vulnerabilities || []) {
+        findings.push({
+          severity: String(v.Severity || 'high').toLowerCase(),
+          category: '의존성 취약점 (Trivy CVE)',
+          title: `${v.PkgName} (${v.InstalledVersion}): ${v.VulnerabilityID}`,
+          location: target,
+          evidence: v.Title || v.VulnerabilityID,
+          remediation: v.FixedVersion
+            ? `${v.PkgName}을(를) ${v.FixedVersion} 이상으로 업데이트 권장`
+            : '최신 보안 패치 여부 확인 필요',
+        });
+      }
+      for (const s of res.Secrets || []) {
+        findings.push({
+          severity: String(s.Severity || 'critical').toLowerCase(),
+          category: '저장소 비밀키 노출 (Trivy)',
+          title: `${s.Title || s.RuleID} 노출 의심`,
+          location: `${target}:${s.StartLine || 1}`,
+          evidence: s.RuleID || 'secret',
+          remediation: '실제 유효한 키가 포함돼 있다면 즉시 폐기·교체가 필요합니다.',
+        });
+      }
+    }
+    return { status: 'completed', message: `Trivy 점검 완료 (${findings.length}건)`, findings };
+  } catch (err) {
+    return { status: 'error', message: (err?.message || 'Trivy 오류').slice(0, 180), findings: [] };
+  }
+}
+
+export function computeGitHubVerdict(findings, executables) {
+  let score = 100;
+  const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+
+  for (const f of findings) {
+    const sev = f.severity === 'critical' || f.severity === 'high' || f.severity === 'medium' ? f.severity : 'low';
+    counts[sev] += 1;
+    if (sev === 'critical') score -= 30;
+    else if (sev === 'high') score -= 18;
+    else if (sev === 'medium') score -= 8;
+    else score -= 3;
+  }
+
+  if (executables.length > 0) {
+    score -= Math.min(20, executables.length * 5);
+  }
+  score = Math.max(0, score);
+
+  let verdict = '안전 (특이 위험 없음)';
+  let verdictLevel = 'pass';
+  if (counts.critical > 0 || score < 55) {
+    verdict = '위험: 실행 전 코드 직접 확인 필수';
+    verdictLevel = 'danger';
+  } else if (counts.high > 0 || executables.length > 0 || score < 85) {
+    verdict = '주의: 의심 항목 확인 후 사용 권장';
+    verdictLevel = 'warn';
+  }
+
+  return { score, verdict, verdictLevel, counts };
+}
+
+/**
+ * Clone a public GitHub/GitLab repo safely (hooks disabled, symlinks disabled, shallow)
+ * and run static malware/script inspection + Trivy fs scan.
+ */
+export async function scanPublicGitHubRepo(rawRepoUrl) {
+  const repoUrl = validateRepoUrl(rawRepoUrl);
+  if (!repoUrl) {
+    throw new Error('점검할 공개 GitHub 또는 GitLab 저장소 주소를 입력해 주세요.');
+  }
+
+  const startedAt = Date.now();
+  const workDir = path.join(os.tmpdir(), `smb-sec-gh-${crypto.randomBytes(6).toString('hex')}`);
+  const emptyHooksDir = path.join(workDir, 'empty-hooks');
+  const cloneDir = path.join(workDir, 'repo');
+
+  try {
+    await fs.mkdir(emptyHooksDir, { recursive: true });
+
+    // Safe shallow clone: hooks disabled, symlinks disabled, fsmonitor disabled, no terminal prompt
+    await execFileAsync(
+      'git',
+      [
+        'clone',
+        '--depth',
+        '1',
+        '--single-branch',
+        '-c',
+        `core.hooksPath=${emptyHooksDir}`,
+        '-c',
+        'core.symlinks=false',
+        '-c',
+        'core.fsmonitor=false',
+        repoUrl,
+        cloneDir,
+      ],
+      {
+        timeout: 60_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      }
+    );
+
+    const { codeFiles, executables, totalFiles } = await walkRepoFiles(cloneDir);
+    const staticFindings = [];
+
+    for (const file of codeFiles) {
+      const stat = await fs.stat(file.fullPath).catch(() => null);
+      if (!stat || stat.size > MAX_FILE_BYTES) continue;
+      const content = await fs.readFile(file.fullPath, 'utf-8').catch(() => '');
+      staticFindings.push(...scanSourceContent(file.relPath, content));
+    }
+
+    if (executables.length > 0) {
+      staticFindings.push({
+        severity: 'medium',
+        category: '바이너리·실행 파일 포함',
+        title: `저장소 안에 실행 가능한 파일 ${executables.length}개가 포함되어 있습니다`,
+        location: executables.slice(0, 5).join(', '),
+        evidence: executables.slice(0, 8).join(', '),
+        remediation: '소스코드 저장소에 .exe/.dll/.bat/.ps1 파일이 포함된 이유를 확인하고, 의심스러우면 VirusTotal로 추가 검사하세요.',
+      });
+    }
+
+    const trivyRes = await runTrivyOnClonedDir(cloneDir, repoUrl);
+    const allFindings = [...staticFindings, ...trivyRes.findings];
+
+    const sevRank = { critical: 3, high: 2, medium: 1, low: 0 };
+    allFindings.sort((a, b) => (sevRank[b.severity] || 0) - (sevRank[a.severity] || 0));
+
+    const summary = computeGitHubVerdict(allFindings, executables);
+
+    return {
+      repoUrl,
+      checkedAt: new Date().toISOString(),
+      durationMs: Date.now() - startedAt,
+      totalFiles,
+      scannedCodeFiles: codeFiles.length,
+      executablesCount: executables.length,
+      executables: executables.slice(0, 20),
+      trivyStatus: trivyRes.status,
+      trivyMessage: trivyRes.message,
+      score: summary.score,
+      verdict: summary.verdict,
+      verdictLevel: summary.verdictLevel,
+      severityCounts: summary.counts,
+      findings: allFindings,
+    };
+  } catch (err) {
+    const msg = String(err?.stderr || err?.message || '');
+    if (/Repository not found|Authentication failed|could not read Username/i.test(msg)) {
+      throw new Error('저장소를 찾을 수 없거나 비공개(Private) 저장소입니다. 공개 GitHub 주소인지 확인해 주세요.');
+    }
+    throw new Error(`저장소 점검 실패: ${msg.slice(0, 220)}`);
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}

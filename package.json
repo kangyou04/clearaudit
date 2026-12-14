@@ -1,0 +1,11 @@
+{
+  "name": "clearaudit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ClearAudit — 100% 로컬 실행 웹사이트 보안 건강검진, 다중 엔진 정밀 진단, GitHub 다운로드 전 안전 점검 도구",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

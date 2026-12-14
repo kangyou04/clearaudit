@@ -1,0 +1,15 @@
+# Local runtime & private scan history (never commit)
+data/
+.codex-attachments/
+.env
+.env.*
+
+# Downloaded external engines & virtual environments (installed locally by user)
+tools/
+.venv-strix/
+node_modules/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log

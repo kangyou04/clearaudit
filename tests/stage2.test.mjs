@@ -15,6 +15,7 @@ import {
   validateRepoUrl,
   stageUploadedZip,
   compareWithPreviousReport,
+  validateUnixZipListing,
 } from '../src/stage2/orchestrator.mjs';
 
 test('deduplicateFindings: 다중 엔진에서 동일 위치·동일 이슈가 잡히면 1건으로 병합하고 교차검증 표시한다', () => {
@@ -158,4 +159,23 @@ test('looksLikeSpaShell & sanitizeSessionCookie: SPA 껍데기 감지와 쿠키 
   assert.equal(looksLikeSpaShell('<div id="root"></div>', 5), false);
   assert.equal(sanitizeSessionCookie('sid=123\r\nX-Evil: 1'), 'sid=123X-Evil: 1');
   assert.equal(sanitizeSessionCookie('   '), '');
+});
+
+test('validateUnixZipListing: macOS/Linux unzip 목록에서 정상 ZIP은 통과하고 Zip-Slip과 Zip-Bomb을 차단한다', () => {
+  const okList = [
+    'Archive:  source.zip',
+    '  Length      Date    Time    Name',
+    '---------  ---------- -----   ----',
+    '     1024  2026-12-15 10:00   src/index.js',
+    '      512  2026-12-15 10:00   package.json',
+  ].join('\n');
+  const res = validateUnixZipListing(okList);
+  assert.equal(res.entryCount, 2);
+  assert.equal(res.totalBytes, 1536);
+
+  const slipList = '     1024  2026-12-15 10:00   ../../etc/passwd\n';
+  assert.throws(() => validateUnixZipListing(slipList), /Zip-Slip/);
+
+  const bombList = '200000000  2026-12-15 10:00   huge.bin\n';
+  assert.throws(() => validateUnixZipListing(bombList), /Zip-Bomb/);
 });

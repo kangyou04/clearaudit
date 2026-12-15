@@ -416,6 +416,11 @@ export async function scanPublicGitHubRepo(rawRepoUrl) {
     };
   } catch (err) {
     const msg = String(err?.stderr || err?.message || '');
+    if (err?.code === 'ENOENT' || /not recognized|command not found|spawn git ENOENT/i.test(msg)) {
+      throw new Error(
+        '이 PC에 Git이 설치되어 있지 않아 GitHub 저장소를 불러올 수 없습니다. https://git-scm.com 에서 Git을 설치한 뒤 다시 시도해 주세요. (1단계 5초 검진과 2단계 ZIP 업로드는 Git 없이도 사용할 수 있습니다.)'
+      );
+    }
     if (/Repository not found|Authentication failed|could not read Username/i.test(msg)) {
       throw new Error('저장소를 찾을 수 없거나 비공개(Private) 저장소입니다. 공개 GitHub 주소인지 확인해 주세요.');
     }

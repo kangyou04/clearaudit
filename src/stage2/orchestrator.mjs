@@ -330,6 +330,36 @@ const MAX_ZIP_UNCOMPRESSED_BYTES = 150 * 1024 * 1024; // 150MB Zip-Bomb cap
 const MAX_ZIP_ENTRIES = 2500;
 const TEMP_ZIP_TTL_MS = 10 * 60 * 1000; // 10 minutes auto-expiry
 
+/**
+ * Pure validator for `unzip -l` output on macOS/Linux to block Zip-Slip and Zip-Bomb
+ * before extracting any files.
+ */
+export function validateUnixZipListing(listOutput) {
+  const lines = String(listOutput || '').split(/\r?\n/);
+  let entryCount = 0;
+  let totalBytes = 0;
+
+  for (const line of lines) {
+    // Standard `unzip -l` entry line: "  12345  2026-01-01 12:00   path/to/file.js"
+    const m = line.match(/^\s*(\d+)\s+\d{2,4}[-/]\d{2}[-/]\d{2,4}\s+\d{2}:\d{2}\s+(.+)$/);
+    if (!m) continue;
+    const size = Number(m[1]) || 0;
+    const entryName = m[2].trim();
+    entryCount += 1;
+    if (entryCount > MAX_ZIP_ENTRIES) {
+      throw new Error(`ZIP 파일 내 항목 수가 너무 많습니다(최대 ${MAX_ZIP_ENTRIES}개).`);
+    }
+    if (/(^|[\\/])\.\.([\\/]|$)|^[\\/]|^[A-Za-z]:/.test(entryName)) {
+      throw new Error('위험한 경로(Zip-Slip)가 포함된 ZIP 파일입니다.');
+    }
+    totalBytes += size;
+    if (totalBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error('압축 해제 용량이 150MB 제한을 초과합니다(Zip-Bomb 차단).');
+    }
+  }
+  return { entryCount, totalBytes };
+}
+
 async function cleanupStagedZip(uploadId) {
   const entry = tempZipRegistry.get(uploadId);
   if (!entry) return;
@@ -456,6 +486,11 @@ async function runTrivyAdapter({ repoUrl, zipUploadId }) {
         ].join(' ');
         await execFileAsync('powershell.exe', ['-NoProfile', '-Command', psScript], { timeout: 60_000 });
       } else {
+        const { stdout: listOut } = await execFileAsync('unzip', ['-l', zipEntry.zipPath], {
+          timeout: 30_000,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+        validateUnixZipListing(listOut);
         await execFileAsync('unzip', ['-qq', zipEntry.zipPath, '-d', extractDir], { timeout: 60_000 });
       }
 

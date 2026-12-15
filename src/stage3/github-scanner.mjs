@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { validateRepoUrl, detectEngineStatus } from '../stage2/orchestrator.mjs';
+import { safeReadTextFile } from './safe-fs.mjs';
+import { scanDirectoryLockfilesWithOsv } from './osv-dep-scanner.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -66,6 +68,38 @@ const SUSPICIOUS_PATTERNS = [
     title: '브라우저 비밀번호·SSH 키·AWS 자격증명 파일 접근 패턴 감지',
     rx: /(?:Login Data|Local State|\.aws\/credentials|\.ssh\/id_rsa|\.kube\/config|wallet\.dat)/i,
     remediation: '보안 도구·백업 도구가 아닌데 사용자 자격증명 경로에 접근한다면 정보 탈취 위험이 높습니다.',
+  },
+  {
+    id: 'tls-verify-disabled',
+    severity: 'high',
+    category: '프레임워크 보안 설정 결함',
+    title: 'TLS 인증서 검증 비활성화(rejectUnauthorized: false / NODE_TLS_REJECT_UNAUTHORIZED=0)',
+    rx: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0['"]?|verify\s*=\s*False\b/i,
+    remediation: '중간자 공격(MITM)에 노출됩니다. 운영 코드에서는 TLS 인증서 검증을 반드시 활성화하세요.',
+  },
+  {
+    id: 'cors-wildcard-credentials',
+    severity: 'high',
+    category: '프레임워크 보안 설정 결함',
+    title: 'CORS 와일드카드(*)와 자격증명(credentials: true) 동시 허용 설정 감지',
+    rx: /(?:origin\s*:\s*['"]\*['"][\s\S]{0,120}credentials\s*:\s*true|credentials\s*:\s*true[\s\S]{0,120}origin\s*:\s*['"]\*['"])/i,
+    remediation: '인증 쿠키·토큰 탈취 위험이 있습니다. 허용할 정확한 출처(Origin) 목록을 명시하세요.',
+  },
+  {
+    id: 'insecure-cookie-httponly',
+    severity: 'medium',
+    category: '프레임워크 보안 설정 결함',
+    title: '쿠키 HttpOnly 옵션 비활성화(httpOnly: false) 설정 감지',
+    rx: /\bhttpOnly\s*:\s*false\b/i,
+    remediation: 'XSS 공격 시 세션 쿠키가 스크립트로 탈취될 수 있습니다. 인증 쿠키는 httpOnly: true로 설정하세요.',
+  },
+  {
+    id: 'framework-debug-wildcard',
+    severity: 'medium',
+    category: '프레임워크 보안 설정 결함',
+    title: '운영 환경 디버그 모드(DEBUG=True) 또는 전체 호스트 허용(ALLOWED_HOSTS=*) 설정 감지',
+    rx: /(?:^\s*DEBUG\s*=\s*True\b[\s\S]{0,400}ALLOWED_HOSTS\s*=\s*\[\s*['"]\*['"]\s*\]|^\s*ALLOWED_HOSTS\s*=\s*\[\s*['"]\*['"]\s*\])/m,
+    remediation: '운영 배포 시 DEBUG=False로 전환하고 ALLOWED_HOSTS에 실제 서비스 도메인만 등록하세요.',
   },
 ];
 
@@ -140,12 +174,17 @@ async function walkRepoFiles(rootDir) {
   const codeFiles = [];
   const executables = [];
   let totalFiles = 0;
+  let skippedSymlinks = 0;
 
   async function walk(currentDir) {
     if (totalFiles >= MAX_FILES_TO_SCAN * 3) return;
     const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.venv') {
+        continue;
+      }
+      if (entry.isSymbolicLink()) {
+        skippedSymlinks += 1;
         continue;
       }
       const fullPath = path.join(currentDir, entry.name);
@@ -167,7 +206,44 @@ async function walkRepoFiles(rootDir) {
   }
 
   await walk(rootDir);
-  return { codeFiles, executables, totalFiles };
+  return { codeFiles, executables, totalFiles, skippedSymlinks };
+}
+
+/**
+ * Reusable safe static code scanner for any local directory (cloned repo or extracted ZIP).
+ * Refuses symlinks and out-of-root path escapes via safeReadTextFile.
+ */
+export async function scanDirectoryStaticSecurity(rootDir, label = '') {
+  const { codeFiles, executables, totalFiles, skippedSymlinks } = await walkRepoFiles(rootDir);
+  const findings = [];
+
+  for (const file of codeFiles) {
+    const content = await safeReadTextFile(rootDir, file.fullPath, MAX_FILE_BYTES).catch(() => null);
+    if (content === null) continue;
+    for (const f of scanSourceContent(file.relPath, content)) {
+      findings.push({
+        ...f,
+        source: f.source || 'builtin-static',
+        location: label ? `${label} (${f.location})` : f.location,
+        fingerprint: f.fingerprint || `static:${f.category}:${f.location}:${f.title}`,
+      });
+    }
+  }
+
+  if (skippedSymlinks > 0) {
+    findings.push({
+      source: 'builtin-static',
+      severity: 'medium',
+      category: '심볼릭 링크 안전 차단',
+      title: `저장소 내 심볼릭 링크 ${skippedSymlinks}건의 읽기를 차단했습니다`,
+      location: label || 'repository',
+      evidence: `skippedSymlinks=${skippedSymlinks}`,
+      remediation: '신뢰할 수 없는 저장소의 심볼릭 링크는 경로 탈출 공격에 악용될 수 있으므로 압축 해제·실행 전 대상을 확인하세요.',
+      fingerprint: `static:symlink:${skippedSymlinks}`,
+    });
+  }
+
+  return { findings, codeFiles, executables, totalFiles, skippedSymlinks };
 }
 
 async function runTrivyOnClonedDir(cloneDir, repoUrl) {
@@ -287,15 +363,7 @@ export async function scanPublicGitHubRepo(rawRepoUrl) {
       }
     );
 
-    const { codeFiles, executables, totalFiles } = await walkRepoFiles(cloneDir);
-    const staticFindings = [];
-
-    for (const file of codeFiles) {
-      const stat = await fs.stat(file.fullPath).catch(() => null);
-      if (!stat || stat.size > MAX_FILE_BYTES) continue;
-      const content = await fs.readFile(file.fullPath, 'utf-8').catch(() => '');
-      staticFindings.push(...scanSourceContent(file.relPath, content));
-    }
+    const { findings: staticFindings, codeFiles, executables, totalFiles } = await scanDirectoryStaticSecurity(cloneDir);
 
     if (executables.length > 0) {
       staticFindings.push({
@@ -309,7 +377,19 @@ export async function scanPublicGitHubRepo(rawRepoUrl) {
     }
 
     const trivyRes = await runTrivyOnClonedDir(cloneDir, repoUrl);
-    const allFindings = [...staticFindings, ...trivyRes.findings];
+    // Trivy가 미설치 또는 오류인 경우에도 내장 OSV 락파일 CVE 스캐너로 자동 폴백
+    const osvRes =
+      trivyRes.status === 'completed'
+        ? { status: 'skipped_covered_by_trivy', message: 'Trivy 완료로 중복 생략', findings: [] }
+        : await scanDirectoryLockfilesWithOsv(cloneDir);
+
+    const depStatus = trivyRes.status === 'completed' ? trivyRes.status : osvRes.status;
+    const depMessage =
+      trivyRes.status === 'completed'
+        ? trivyRes.message
+        : `Trivy 미설치 → ${osvRes.message}`;
+
+    const allFindings = [...staticFindings, ...trivyRes.findings, ...osvRes.findings];
 
     const sevRank = { critical: 3, high: 2, medium: 1, low: 0 };
     allFindings.sort((a, b) => (sevRank[b.severity] || 0) - (sevRank[a.severity] || 0));
@@ -324,8 +404,10 @@ export async function scanPublicGitHubRepo(rawRepoUrl) {
       scannedCodeFiles: codeFiles.length,
       executablesCount: executables.length,
       executables: executables.slice(0, 20),
-      trivyStatus: trivyRes.status,
-      trivyMessage: trivyRes.message,
+      trivyStatus: depStatus,
+      trivyMessage: depMessage,
+      osvStatus: osvRes.status,
+      osvMessage: osvRes.message,
       score: summary.score,
       verdict: summary.verdict,
       verdictLevel: summary.verdictLevel,

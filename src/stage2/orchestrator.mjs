@@ -25,6 +25,7 @@ import {
   deduplicateFindings,
   buildSarifReport,
 } from './deduplicator.mjs';
+import { scanDirectoryLockfilesWithOsv } from '../stage3/osv-dep-scanner.mjs';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -422,20 +423,16 @@ async function runTrivyAdapter({ repoUrl, zipUploadId }) {
     };
   }
   const bin = await checkBinaryExists('trivy');
-  if (!bin.installed) {
-    if (zipEntry) {
-      tempZipRegistry.delete(zipUploadId);
-      await fs.rm(zipEntry.workDir, { recursive: true, force: true }).catch(() => {});
-    }
+  if (!bin.installed && !zipEntry) {
     return {
       engine: 'trivy',
       status: 'skipped_not_installed',
-      message: 'Trivy가 설치되어 있지 않아 건너뛰었습니다.',
+      message: 'Trivy가 설치되어 있지 않아 Git 원격 점검을 건너뛰었습니다. (ZIP 업로드 또는 GitHub 사전 점검 탭에서는 Trivy 없이 내장 OSV CVE 점검이 자동 동작합니다.)',
       findings: [],
     };
   }
 
-  // Case A: Uploaded .zip source archive (Zip-Slip/Bomb pre-check -> extract -> trivy fs -> guaranteed immediate cleanup)
+  // Case A: Uploaded .zip source archive (Zip-Slip/Bomb pre-check -> extract -> Trivy or Built-in OSV/Static -> immediate cleanup)
   if (zipEntry) {
     const extractDir = path.join(zipEntry.workDir, 'extracted');
     try {
@@ -462,33 +459,49 @@ async function runTrivyAdapter({ repoUrl, zipUploadId }) {
         await execFileAsync('unzip', ['-qq', zipEntry.zipPath, '-d', extractDir], { timeout: 60_000 });
       }
 
-      const args = [
-        'fs',
-        '--scanners',
-        'vuln,secret',
-        '--severity',
-        'HIGH,CRITICAL',
-        '--format',
-        'json',
-        '--quiet',
-        extractDir,
-      ];
-      const { stdout } = await execFileAsync(bin.path || 'trivy', args, { timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
-      const parsed = JSON.parse(stdout || '{}');
-      const findings = parseTrivyResults(parsed, zipEntry.filename);
+      if (bin.installed) {
+        const args = [
+          'fs',
+          '--scanners',
+          'vuln,secret',
+          '--severity',
+          'HIGH,CRITICAL',
+          '--format',
+          'json',
+          '--quiet',
+          extractDir,
+        ];
+        const { stdout } = await execFileAsync(bin.path || 'trivy', args, { timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
+        const parsed = JSON.parse(stdout || '{}');
+        const findings = parseTrivyResults(parsed, zipEntry.filename);
 
+        return {
+          engine: 'trivy',
+          status: 'completed',
+          message: `업로드 ZIP(${zipEntry.filename}) 코드·시크릿 점검 완료 후 임시 파일 즉시 삭제 (${findings.length}건 탐지)`,
+          findings,
+        };
+      }
+
+      // Trivy 미설치 시 내장 OSV 락파일 CVE + 정적 보안 설정 점검 폴백
+      const { scanDirectoryStaticSecurity } = await import('../stage3/github-scanner.mjs');
+      const [osvRes, staticRes] = await Promise.all([
+        scanDirectoryLockfilesWithOsv(extractDir, zipEntry.filename),
+        scanDirectoryStaticSecurity(extractDir, zipEntry.filename),
+      ]);
+      const findings = [...osvRes.findings, ...staticRes.findings];
       return {
         engine: 'trivy',
         status: 'completed',
-        message: `업로드 ZIP(${zipEntry.filename}) 코드·시크릿 점검 완료 후 임시 파일 즉시 삭제 (${findings.length}건 탐지)`,
+        message: `업로드 ZIP(${zipEntry.filename}) 내장 OSV·정적 보안 점검 완료 후 임시 파일 즉시 삭제 (${findings.length}건 탐지 · Trivy 미설치 자동 폴백)`,
         findings,
       };
     } catch (err) {
-      const detail = (err?.stderr || err?.message || 'Trivy ZIP 점검 실패').toString().trim().slice(0, 220);
+      const detail = (err?.stderr || err?.message || 'ZIP 소스코드 점검 실패').toString().trim().slice(0, 220);
       return {
         engine: 'trivy',
         status: 'error',
-        message: err?.killed ? 'Trivy ZIP 점검이 제한 시간(180초)을 초과했습니다.' : detail,
+        message: err?.killed ? 'ZIP 소스코드 점검이 제한 시간(180초)을 초과했습니다.' : detail,
         findings: [],
       };
     } finally {

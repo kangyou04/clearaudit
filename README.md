@@ -26,7 +26,9 @@
 2. **2단계 정밀 진단 (소유권 인증 전용):** DNS TXT / HTML 메타태그 / `.well-known` 인증 + 동의 감사 로그 후 실행. **전체 페이지 BFS 크롤러(SPA 자동 렌더링 · URL 패턴 중복 제거 · 1회용 세션 쿠키)** + 선택 엔진(**Nuclei**, **Trivy GitHub/.zip**, **Strix AI**) 중복 제거 연동 · **Trivy 미설치 시 ZIP 업로드 내장 OSV CVE + 정적 보안 자동 폴백** · 이전 이력 비교 · **SARIF 2.1.0** 내보내기
 3. **GitHub 사전 점검 (다운 전 안전 확인):** 코드 실행·심볼릭 링크·경로 탈출 차단 하에 `postinstall`/`setup.py` 훅, `curl | bash`, 인코딩 PowerShell, 난독화 `eval`, 웹훅 유출, 자격증명 접근, **프레임워크 위험 설정(TLS 검증 해제·CORS/쿠키·DEBUG)**, 숨은 실행파일(`.exe`/`.bat`/`.ps1`), **내장 OSV 다중 락파일 CVE 점검(Trivy 없이 무료 동작)** 및 Trivy 검사
 
-> Windows에서 **Nuclei · Trivy** 확장 엔진을 함께 쓰려면 `추가엔진_설치.bat`을 한 번만 실행하면 자동 연동됩니다.
+> **OS별 추가 안내**
+> - **선택 엔진 (Nuclei · Trivy):** Windows는 `추가엔진_설치.bat` 1회 실행, macOS·Linux는 `brew install nuclei trivy`로 설치하면 자동 연동됩니다. *(미설치 시에도 내장 OSV CVE 스캐너가 자동 동작합니다.)*
+> - **Git 필요 여부:** 1단계 5초 검진과 2단계 웹 크롤링·ZIP 업로드는 Git 없이 동작하며, 3단계(GitHub 저장소 사전 점검)만 PC에 **Git**([git-scm.com](https://git-scm.com)) 설치가 필요합니다.
 
 ---
 
@@ -55,7 +57,10 @@ npm start   # Start local server (http://127.0.0.1:4180)
 npm test    # Run 21 automated unit tests
 ```
 
-> Safe-open symlink refusal and zero-dependency OSV lockfile parsing patterns are inspired by [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT).
+> **OS Notes & Optional Engines**
+> - **Optional engines (Nuclei & Trivy):** Run `추가엔진_설치.bat` once on Windows, or `brew install nuclei trivy` on macOS/Linux. *(Without Trivy, the built-in OSV lockfile CVE scanner runs automatically.)*
+> - **Git requirement:** Stage 1 and Stage 2 (including `.zip` uploads) work without Git. Only the **GitHub Pre-Download Safety Check** tab requires **Git** ([git-scm.com](https://git-scm.com)).
+> - Safe-open symlink refusal and zero-dependency OSV lockfile parsing patterns are inspired by [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT).
 
 ---
 
@@ -79,6 +84,10 @@ npm test    # Run 21 automated unit tests
 2. **第2阶段 深度诊断（仅限域名所有权验证后）：** 通过 DNS TXT / HTML Meta / `.well-known` 验证与审计日志记录后运行。整合**全站 BFS 爬虫（自动 SPA 渲染 · URL 模式去重 · 一次性内存 Cookie）** + **Nuclei** + **Trivy (GitHub / .zip)** + **Strix AI**（未安装 Trivy 时 ZIP 上传自动回退至内置 OSV CVE + 静态检查），支持跨引擎去重、历史前后对比与 **SARIF 2.1.0** 导出。
 3. **GitHub 下载前安全检测：** 零代码执行并拦截符号链接与路径穿越，静态检测 `postinstall`/`setup.py` 钩子、`curl | bash`、混淆 PowerShell/`eval`、Webhook 外传、敏感凭证访问、**框架危险配置（关闭 TLS 校验、CORS/Cookie、DEBUG）**、隐藏可执行文件、**内置 OSV 多生态锁文件 CVE 扫描（无需 Trivy 即可免费使用）**及 Trivy 检测。
 
+> **跨平台说明**
+> - **可选扩展引擎 (Nuclei · Trivy)：** Windows 运行一次 `추가엔진_설치.bat`，macOS/Linux 运行 `brew install nuclei trivy` 即可自动接入（未安装时内置 OSV CVE 扫描自动生效）。
+> - **Git 依赖：** 第1阶段和第2阶段（含 `.zip` 上传）无需 Git；仅第3阶段（GitHub 下载前检测）需要安装 **Git** ([git-scm.com](https://git-scm.com))。
+
 ---
 
 <a id="日本語"></a>
@@ -100,6 +109,10 @@ npm test    # Run 21 automated unit tests
 1. **第1段階 5秒診断（非侵襲・読み取り専用）:** SSL/TLS 期限・暗号強度、HTTPS 自動転送、セキュリティヘッダー(HSTS/CSP/X-Frame-Options/nosniff)、Cookie・CORS、メールなりすまし対策(SPF/DMARC)、HTML 混在コンテンツ・API キー露出・旧版 jQuery/CMS・`robots.txt` を診断し、修正依頼文と PDF レポートを生成。
 2. **第2段階 精密診断（所有権認証済みドメイン専用）：** DNS TXT / HTML メタタグ / `.well-known` 認証と監査ログ記録後に実行。**全ページ BFS クローラー（SPA 自動描画・URL パターン重複排除・1回限りセッション Cookie）** + **Nuclei** + **Trivy (GitHub / .zip)** + **Strix AI**（Trivy 未導入時も ZIP は内蔵 OSV CVE + 静的チェックに自動フォールバック）を重複なく連携し、過去履歴比較と **SARIF 2.1.0** 出力に対応。
 3. **GitHub ダウンロード前安全チェック：** コード実行・シンボリックリンク・パストラバーサルを遮断し、`postinstall`/`setup.py` フック、`curl | bash`、難読化 PowerShell/`eval`、Webhook 送信、認証情報アクセス、**フレームワーク危険設定（TLS 検証無効化・CORS/Cookie・DEBUG）**、同梱実行ファイル、**内蔵 OSV ロックファイル CVE 検査（Trivy 不要で無料動作）**および Trivy 検査を実行。
+
+> **OS別補足**
+> - **オプションエンジン (Nuclei · Trivy)：** Windows は `추가엔진_설치.bat` を1回実行、macOS・Linux は `brew install nuclei trivy` で自動連携します（未導入でも内蔵 OSV CVE 検査が自動動作します）。
+> - **Git の要否：** 第1段階と第2段階（`.zip` アップロード含む）は Git 不要です。第3段階（GitHub 事前チェック）のみ **Git** ([git-scm.com](https://git-scm.com)) のインストールが必要です。
 
 ---
 

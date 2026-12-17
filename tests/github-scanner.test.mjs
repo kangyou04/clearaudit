@@ -123,3 +123,63 @@ test('osv-dep-scanner: 다중 생태계 락파일 파싱 및 OSV Batch 응답 �
   assert.ok(findings[0].title.includes('CVE-2021-23337'));
   assert.ok(findings[0].remediation.includes('4.17.21'));
 });
+
+test('scanSourceContent: Vite, Cloudflare Wrangler, Nginx, Spring Boot, Express/Flask 실전 위험 설정을 탐지하고 정상값은 무시한다', () => {
+  const viteFindings = scanSourceContent('.env.production', 'VITE_SUPABASE_SERVICE_ROLE=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9');
+  assert.ok(viteFindings.some((f) => f.title.includes('Vite')));
+
+  const wranglerFindings = scanSourceContent(
+    'wrangler.jsonc',
+    '{"name":"demo","vars":{"OPENAI_API_KEY":"sk-live-1234567890abcdef"}}'
+  );
+  assert.ok(wranglerFindings.some((f) => f.title.includes('Wrangler')));
+
+  const nginxFindings = scanSourceContent('nginx.conf', 'server {\n  location /uploads {\n    autoindex on;\n  }\n}');
+  assert.ok(nginxFindings.some((f) => f.title.includes('Nginx')));
+
+  const springFindings = scanSourceContent('src/main/resources/application.properties', 'management.endpoints.web.exposure.include=*');
+  assert.ok(springFindings.some((f) => f.title.includes('Spring Boot')));
+
+  const flaskFindings = scanSourceContent('app.py', "app.secret_key = 'super-hardcoded-prod-secret'");
+  assert.ok(flaskFindings.some((f) => f.title.includes('세션 시크릿')));
+
+  // Placeholder / env var reference should not trigger false positives
+  const safeWrangler = scanSourceContent('wrangler.jsonc', '{"name":"demo","vars":{"SITE_ORIGIN":"https://example.com"}}');
+  assert.equal(safeWrangler.length, 0);
+  const safeFlask = scanSourceContent('app.py', "app.secret_key = os.environ['SECRET_KEY']");
+  assert.equal(safeFlask.length, 0);
+});
+
+test('osv-dep-scanner: 확장된 6종 락파일(poetry, uv, Pipfile, bun, pom.xml, gradle.lockfile)을 정확히 파싱한다', () => {
+  const poetry = parseLockfileContent('poetry.lock', '[[package]]\nname = "fastapi"\nversion = "0.110.0"\n');
+  assert.deepEqual(poetry, [{ ecosystem: 'PyPI', name: 'fastapi', version: '0.110.0', sourceFile: 'poetry.lock' }]);
+
+  const uv = parseLockfileContent('uv.lock', '[[package]]\nname = "urllib3"\nversion = "2.2.1"\n');
+  assert.deepEqual(uv, [{ ecosystem: 'PyPI', name: 'urllib3', version: '2.2.1', sourceFile: 'uv.lock' }]);
+
+  const pipfile = parseLockfileContent(
+    'Pipfile.lock',
+    JSON.stringify({ default: { requests: { version: '==2.31.0' } }, develop: {} })
+  );
+  assert.deepEqual(pipfile, [{ ecosystem: 'PyPI', name: 'requests', version: '2.31.0', sourceFile: 'Pipfile.lock' }]);
+
+  const bun = parseLockfileContent(
+    'bun.lock',
+    '{\n  "packages": {\n    "hono": ["hono@4.4.0", "", {}, "sha512-..."],\n    "@types/node": ["@types/node@22.1.0", "", {}, "sha512-..."],\n  }\n}'
+  );
+  assert.equal(bun.length, 2);
+  assert.equal(bun[0].name, 'hono');
+  assert.equal(bun[1].name, '@types/node');
+
+  const pom = parseLockfileContent(
+    'pom.xml',
+    '<dependencies><dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>2.14.1</version></dependency><dependency><groupId>x</groupId><artifactId>y</artifactId><version>${project.version}</version></dependency></dependencies>'
+  );
+  assert.deepEqual(pom, [{ ecosystem: 'Maven', name: 'org.apache.logging.log4j:log4j-core', version: '2.14.1', sourceFile: 'pom.xml' }]);
+
+  const gradle = parseLockfileContent(
+    'gradle.lockfile',
+    '# comment\ncom.fasterxml.jackson.core:jackson-databind:2.13.0=compileClasspath\nempty=\n'
+  );
+  assert.deepEqual(gradle, [{ ecosystem: 'Maven', name: 'com.fasterxml.jackson.core:jackson-databind', version: '2.13.0', sourceFile: 'gradle.lockfile' }]);
+});

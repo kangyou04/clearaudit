@@ -2,13 +2,15 @@
  * Zero-Dependency Multi-Ecosystem Lockfile Parser & OSV CVE Scanner
  * Inspired by Cloudflare's security-audit-skill deps/scan-deps.cjs (MIT License).
  *
- * Parses locked dependency versions statically (zero code execution) across:
+ * Parses locked dependency versions statically (zero code execution) across 14 lockfile formats:
  *   - npm (package-lock.json, npm-shrinkwrap.json)
  *   - pnpm (pnpm-lock.yaml)
  *   - yarn (yarn.lock)
- *   - Python (requirements*.txt, poetry.lock)
+ *   - Bun (bun.lock)
+ *   - Python (requirements*.txt, poetry.lock, uv.lock, Pipfile.lock)
  *   - Go (go.mod)
  *   - Rust (Cargo.lock)
+ *   - Java (pom.xml, gradle.lockfile)
  *   - PHP (composer.lock)
  *   - Ruby (Gemfile.lock)
  *
@@ -228,6 +230,107 @@ export function parseGemfileLock(content, sourceFile = 'Gemfile.lock') {
   return pkgs;
 }
 
+export function parsePyTomlLock(content, sourceFile = 'poetry.lock') {
+  const pkgs = [];
+  const seen = new Set();
+  const blocks = String(content || '').split(/\[\[package\]\]/);
+  for (const block of blocks.slice(1)) {
+    const name = block.match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1];
+    const version = block.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
+    if (name && version) {
+      const key = `PyPI:${name.toLowerCase()}@${version}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pkgs.push({ ecosystem: 'PyPI', name, version, sourceFile });
+      }
+    }
+  }
+  return pkgs;
+}
+
+export function parsePipfileLock(content, sourceFile = 'Pipfile.lock') {
+  const pkgs = [];
+  const seen = new Set();
+  let data;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    return pkgs;
+  }
+  for (const section of [data.default, data.develop]) {
+    if (!section || typeof section !== 'object') continue;
+    for (const [name, info] of Object.entries(section)) {
+      const rawVer = typeof info?.version === 'string' ? info.version.trim() : '';
+      const version = rawVer.replace(/^==/, '');
+      if (!name || !version || !/^[0-9]/.test(version)) continue;
+      const key = `PyPI:${name.toLowerCase()}@${version}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pkgs.push({ ecosystem: 'PyPI', name, version, sourceFile });
+      }
+    }
+  }
+  return pkgs;
+}
+
+export function parseBunLock(content, sourceFile = 'bun.lock') {
+  const pkgs = [];
+  const seen = new Set();
+  // bun.lock is JSONC with trailing commas; match `"packages"` entries like `["lodash@4.17.21", ...]`
+  const rx = /\[\s*"((?:@[^/\s"@]+\/)?[^/\s"@]+)@([0-9][^"\s]*)"\s*,/g;
+  for (const m of String(content || '').matchAll(rx)) {
+    const name = m[1];
+    const version = m[2];
+    const key = `npm:${name}@${version}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      pkgs.push({ ecosystem: 'npm', name, version, sourceFile });
+    }
+  }
+  return pkgs;
+}
+
+export function parsePomXml(content, sourceFile = 'pom.xml') {
+  const pkgs = [];
+  const seen = new Set();
+  const depRx = /<dependency>([\s\S]*?)<\/dependency>/gi;
+  for (const m of String(content || '').matchAll(depRx)) {
+    const body = m[1];
+    const groupId = body.match(/<groupId>\s*([^<\s]+)\s*<\/groupId>/i)?.[1];
+    const artifactId = body.match(/<artifactId>\s*([^<\s]+)\s*<\/artifactId>/i)?.[1];
+    const version = body.match(/<version>\s*([^<\s]+)\s*<\/version>/i)?.[1];
+    // Literal versions only (skip Maven ${property} or ranges)
+    if (!groupId || !artifactId || !version || version.includes('$') || /[\[\](),]/.test(version)) continue;
+    const name = `${groupId}:${artifactId}`;
+    const key = `Maven:${name}@${version}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      pkgs.push({ ecosystem: 'Maven', name, version, sourceFile });
+    }
+  }
+  return pkgs;
+}
+
+export function parseGradleLockfile(content, sourceFile = 'gradle.lockfile') {
+  const pkgs = [];
+  const seen = new Set();
+  for (const rawLine of String(content || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('empty=')) continue;
+    const m = line.match(/^([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([^=\s]+)=/);
+    if (m) {
+      const name = `${m[1]}:${m[2]}`;
+      const version = m[3];
+      const key = `Maven:${name}@${version}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pkgs.push({ ecosystem: 'Maven', name, version, sourceFile });
+      }
+    }
+  }
+  return pkgs;
+}
+
 /**
  * Parse any supported lockfile by its filename.
  */
@@ -242,14 +345,29 @@ export function parseLockfileContent(relPath, content) {
   if (base === 'yarn.lock') {
     return parseYarnLock(content, relPath);
   }
+  if (base === 'bun.lock') {
+    return parseBunLock(content, relPath);
+  }
   if (/^requirements.*\.txt$/.test(base)) {
     return parseRequirementsTxt(content, relPath);
+  }
+  if (base === 'poetry.lock' || base === 'uv.lock') {
+    return parsePyTomlLock(content, relPath);
+  }
+  if (base === 'pipfile.lock') {
+    return parsePipfileLock(content, relPath);
   }
   if (base === 'go.mod') {
     return parseGoMod(content, relPath);
   }
   if (base === 'cargo.lock') {
     return parseCargoLock(content, relPath);
+  }
+  if (base === 'pom.xml') {
+    return parsePomXml(content, relPath);
+  }
+  if (base.endsWith('gradle.lockfile')) {
+    return parseGradleLockfile(content, relPath);
   }
   if (base === 'composer.lock') {
     return parseComposerLock(content, relPath);
@@ -267,9 +385,15 @@ function isSupportedLockfile(filename) {
     base === 'npm-shrinkwrap.json' ||
     base === 'pnpm-lock.yaml' ||
     base === 'yarn.lock' ||
+    base === 'bun.lock' ||
     /^requirements.*\.txt$/.test(base) ||
+    base === 'poetry.lock' ||
+    base === 'uv.lock' ||
+    base === 'pipfile.lock' ||
     base === 'go.mod' ||
     base === 'cargo.lock' ||
+    base === 'pom.xml' ||
+    base.endsWith('gradle.lockfile') ||
     base === 'composer.lock' ||
     base === 'gemfile.lock'
   );

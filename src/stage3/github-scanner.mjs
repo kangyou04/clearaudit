@@ -25,7 +25,8 @@ const EXECUTABLE_EXTENSIONS = new Set([
 
 const CODE_EXTENSIONS = new Set([
   '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.sh', '.bash', '.zsh',
-  '.ps1', '.bat', '.cmd', '.rb', '.php', '.go', '.rs', '.java', '.yml', '.yaml', '.json', '.toml',
+  '.ps1', '.bat', '.cmd', '.rb', '.php', '.go', '.rs', '.java', '.yml', '.yaml',
+  '.json', '.jsonc', '.toml', '.conf', '.properties', '.xml',
 ]);
 
 const SUSPICIOUS_PATTERNS = [
@@ -101,6 +102,38 @@ const SUSPICIOUS_PATTERNS = [
     rx: /(?:^\s*DEBUG\s*=\s*True\b[\s\S]{0,400}ALLOWED_HOSTS\s*=\s*\[\s*['"]\*['"]\s*\]|^\s*ALLOWED_HOSTS\s*=\s*\[\s*['"]\*['"]\s*\])/m,
     remediation: '운영 배포 시 DEBUG=False로 전환하고 ALLOWED_HOSTS에 실제 서비스 도메인만 등록하세요.',
   },
+  {
+    id: 'vite-client-secret',
+    severity: 'high',
+    category: '프레임워크 보안 설정 결함',
+    title: 'Vite 클라이언트 노출 변수(VITE_*)에 시크릿·비밀키 이름 사용 감지',
+    rx: /\bVITE_[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|API_SECRET|ACCESS_TOKEN|SERVICE_ROLE)\s*[:=]\s*['"]?(?!\s*$)(?!your_|example|changeme|dummy|xxx)[A-Za-z0-9_./+-]{6,}/i,
+    remediation: 'VITE_ 접두사가 붙은 변수는 브라우저 JS 번들에 그대로 포함됩니다. 비밀키는 서버 전용 환경변수로 분리하세요.',
+  },
+  {
+    id: 'nginx-autoindex',
+    severity: 'medium',
+    category: '프레임워크 보안 설정 결함',
+    title: 'Nginx 디렉토리 목록 노출(autoindex on;) 설정 감지',
+    rx: /^\s*autoindex\s+on\s*;/im,
+    remediation: '서버 파일 목록이 외부에 그대로 노출될 수 있습니다. 공개 파일 서버가 아니라면 autoindex off;로 변경하세요.',
+  },
+  {
+    id: 'spring-actuator-wildcard',
+    severity: 'high',
+    category: '프레임워크 보안 설정 결함',
+    title: 'Spring Boot Actuator 전체 엔드포인트 공개(exposure.include=*) 감지',
+    rx: /management\.endpoints\.web\.exposure\.include\s*[:=]\s*['"]?\*['"]?|exposure\s*:\s*[\r\n]+\s+include\s*:\s*['"]?\*['"]?/i,
+    remediation: '/actuator/env, /heapdump 등 민감 엔드포인트가 노출될 수 있습니다. health,info 등 최소 항목만 허용하세요.',
+  },
+  {
+    id: 'hardcoded-session-secret',
+    severity: 'medium',
+    category: '프레임워크 보안 설정 결함',
+    title: 'Express/Flask 세션 시크릿 평문 하드코딩 감지',
+    rx: /(?:app\.secret_key\s*=\s*['"](?!changeme|dev|test|example)[^'"]{6,}['"]|session\s*\(\s*\{[^}]{0,200}\bsecret\s*:\s*['"](?!changeme|dev|test|example)[^'"]{6,}['"])/i,
+    remediation: '세션 서명 키가 코드에 노출되면 세션 위조가 가능합니다. process.env 또는 os.environ 환경변수에서 불러오세요.',
+  },
 ];
 
 /**
@@ -145,6 +178,22 @@ export function scanSourceContent(relPath, content) {
         location: relPath,
         evidence: 'setup.py 내 os.system / subprocess / urlopen 감지',
         remediation: 'pip install 시 실행될 수 있으므로 setup.py 코드를 직접 확인한 뒤 설치하세요.',
+      });
+    }
+  }
+
+  // 2.5 Check Cloudflare Wrangler plain-text secrets inside `vars`
+  if (/(?:^|\/)wrangler\.(?:toml|json|jsonc)$/.test(lowerPath)) {
+    const varsSecretRx = /["']?[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|API_KEY|ACCESS_TOKEN|PASSWORD)["']?\s*[:=]\s*["'](?!\s*$)(?!your_|example|changeme|dummy|xxx)[^"']{8,}["']/i;
+    const m = text.match(varsSecretRx);
+    if (m && /(?:"vars"|\[vars\])/i.test(text)) {
+      findings.push({
+        severity: 'high',
+        category: '프레임워크 보안 설정 결함',
+        title: 'Cloudflare Wrangler 설정(vars)에 평문 시크릿·API 키 포함 의심',
+        location: relPath,
+        evidence: m[0].slice(0, 140),
+        remediation: 'wrangler 설정 파일의 vars는 Git에 평문 노출됩니다. `wrangler secret put`으로 암호화 비밀값으로 등록하세요.',
       });
     }
   }
@@ -198,7 +247,8 @@ async function walkRepoFiles(rootDir) {
         if (EXECUTABLE_EXTENSIONS.has(ext)) {
           executables.push(relPath);
         }
-        if (CODE_EXTENSIONS.has(ext) && codeFiles.length < MAX_FILES_TO_SCAN && !entry.name.endsWith('.min.js')) {
+        const isEnvFile = /^\.env(?:\.[^.]+)?$/i.test(entry.name) && !/\.(?:example|sample|template)$/i.test(entry.name);
+        if ((CODE_EXTENSIONS.has(ext) || isEnvFile) && codeFiles.length < MAX_FILES_TO_SCAN && !entry.name.endsWith('.min.js')) {
           codeFiles.push({ fullPath, relPath });
         }
       }

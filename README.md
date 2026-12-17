@@ -24,7 +24,7 @@
 ### 핵심 기능 (3개 탭)
 1. **1단계 5초 검진 (비침투 · 읽기 전용):** SSL/TLS 만료·암호화, HTTPS 자동 전환, Observatory 기준 보안 헤더(HSTS/CSP/X-Frame-Options/nosniff), 쿠키·CORS, 이메일 사칭 방지(SPF·DMARC), HTML 혼합 콘텐츠·API 키 노출·구버전 jQuery/CMS·`robots.txt` 점검, **플랫폼별 외주사 요청 문구 + A4 PDF 인쇄**
 2. **2단계 정밀 진단 (소유권 인증 전용):** DNS TXT / HTML 메타태그 / `.well-known` 인증 + 동의 감사 로그 후 실행. **전체 페이지 BFS 크롤러(SPA 자동 렌더링 · URL 패턴 중복 제거 · 1회용 세션 쿠키)** + 선택 엔진(**Nuclei**, **Trivy GitHub/.zip**, **Strix AI**) 중복 제거 연동 · **Trivy 미설치 시 ZIP 업로드 내장 OSV CVE + 정적 보안 자동 폴백** · 이전 이력 비교 · **SARIF 2.1.0** 내보내기
-3. **GitHub 사전 점검 (다운 전 안전 확인):** 코드 실행·심볼릭 링크·경로 탈출 차단 하에 `postinstall`/`setup.py` 훅, `curl | bash`, 인코딩 PowerShell, 난독화 `eval`, 웹훅 유출, 자격증명 접근, **프레임워크 위험 설정(TLS 검증 해제·CORS/쿠키·DEBUG)**, 숨은 실행파일(`.exe`/`.bat`/`.ps1`), **내장 OSV 다중 락파일 CVE 점검(Trivy 없이 무료 동작)** 및 Trivy 검사
+3. **GitHub 사전 점검 (다운 전 안전 확인):** 코드 실행·심볼릭 링크·경로 탈출 차단 하에 `postinstall`/`setup.py` 훅, `curl | bash`, 인코딩 PowerShell, 난독화 `eval`, 웹훅 유출, 자격증명 접근, **프레임워크 위험 설정(Vite `VITE_*`·Wrangler `vars`·Nginx `autoindex`·Spring Actuator·Express/Flask 세션·TLS/CORS/쿠키)**, 숨은 실행파일(`.exe`/`.bat`/`.ps1`), **내장 OSV 14종 락파일 CVE 점검(Trivy 없이 무료 동작)** 및 Trivy 검사
 
 > **OS별 추가 안내**
 > - **선택 엔진 (Nuclei · Trivy):** Windows는 `추가엔진_설치.bat` 1회 실행, macOS·Linux는 `brew install nuclei trivy`로 설치하면 자동 연동됩니다. *(미설치 시에도 내장 OSV CVE 스캐너가 자동 동작합니다.)*
@@ -50,11 +50,11 @@
 ### Features (3 Tabs)
 1. **Stage 1 — 5-Second Passive Check:** Non-intrusive SSL/TLS, HTTPS redirect, Mozilla Observatory-aligned headers, cookies/CORS, SPF/DMARC, HTML mixed content, client API key leaks, outdated jQuery/CMS, `robots.txt` leaks, platform-tailored fix requests, and printable A4 PDF reports.
 2. **Stage 2 — Authorized Deep Audit:** Requires verified domain ownership (DNS TXT, HTML meta tag, or `.well-known` file) and legal consent logging. Runs Full-Site BFS Crawler (auto Chrome/Edge headless SPA rendering, URL pattern dedup, optional 1-time in-memory session cookie) + **Nuclei (MIT)** + **Trivy (Apache-2.0, GitHub or .zip)** + **Built-in OSV Lockfile CVE & Static Fallback (when Trivy is not installed)** + **Strix AI (Apache-2.0)** with cross-engine deduplication, before/after history diff, and **SARIF 2.1.0** export.
-3. **GitHub Pre-Download Safety Check:** Read-only static check (zero code execution, git hooks/symlinks/path-escape blocked) for `postinstall`/`setup.py` hooks, remote pipe-to-shell, encoded PowerShell, obfuscated `eval`, Discord/Telegram webhooks, credential paths, **framework security misconfigurations (TLS verify disabled, CORS wildcard + credentials, `httpOnly: false`, `DEBUG`/`ALLOWED_HOSTS`)**, bundled executables, **built-in OSV multi-ecosystem lockfile CVE scan (works without Trivy)**, and optional Trivy scan.
+3. **GitHub Pre-Download Safety Check:** Read-only static check (zero code execution, git hooks/symlinks/path-escape blocked) for `postinstall`/`setup.py` hooks, remote pipe-to-shell, encoded PowerShell, obfuscated `eval`, Discord/Telegram webhooks, credential paths, **framework security misconfigurations (Vite `VITE_*` secrets, Cloudflare Wrangler `vars`, Nginx `autoindex`, Spring Actuator `*`, Express/Flask session secrets, TLS/CORS/cookie/DEBUG)**, bundled executables, **built-in OSV 14-format lockfile CVE scan (works without Trivy)**, and optional Trivy scan.
 
 ```bash
 npm start   # Start local server (http://127.0.0.1:4180)
-npm test    # Run 21 automated unit tests
+npm test    # Run 24 automated unit tests
 ```
 
 > **OS Notes & Optional Engines**
@@ -82,7 +82,7 @@ npm test    # Run 21 automated unit tests
 ### 核心功能（3个标签页）
 1. **第1阶段 5秒体检（无侵入只读）：** SSL/TLS 证书、HTTPS 自动跳转、安全响应头(HSTS/CSP/X-Frame-Options/nosniff)、Cookie 与 CORS、邮件防伪(SPF/DMARC)、HTML 混合内容·密钥泄露·旧版 jQuery/CMS·`robots.txt` 检测，自动生成修复文案与 PDF 报告。
 2. **第2阶段 深度诊断（仅限域名所有权验证后）：** 通过 DNS TXT / HTML Meta / `.well-known` 验证与审计日志记录后运行。整合**全站 BFS 爬虫（自动 SPA 渲染 · URL 模式去重 · 一次性内存 Cookie）** + **Nuclei** + **Trivy (GitHub / .zip)** + **Strix AI**（未安装 Trivy 时 ZIP 上传自动回退至内置 OSV CVE + 静态检查），支持跨引擎去重、历史前后对比与 **SARIF 2.1.0** 导出。
-3. **GitHub 下载前安全检测：** 零代码执行并拦截符号链接与路径穿越，静态检测 `postinstall`/`setup.py` 钩子、`curl | bash`、混淆 PowerShell/`eval`、Webhook 外传、敏感凭证访问、**框架危险配置（关闭 TLS 校验、CORS/Cookie、DEBUG）**、隐藏可执行文件、**内置 OSV 多生态锁文件 CVE 扫描（无需 Trivy 即可免费使用）**及 Trivy 检测。
+3. **GitHub 下载前安全检测：** 零代码执行并拦截符号链接与路径穿越，静态检测 `postinstall`/`setup.py` 钩子、`curl | bash`、混淆 PowerShell/`eval`、Webhook 外传、敏感凭证访问、**框架危险配置（Vite `VITE_*`·Wrangler `vars`·Nginx `autoindex`·Spring Actuator·Express/Flask·TLS/CORS/Cookie）**、隐藏可执行文件、**内置 OSV 14种锁文件 CVE 扫描（无需 Trivy 即可免费使用）**及 Trivy 检测。
 
 > **跨平台说明**
 > - **可选扩展引擎 (Nuclei · Trivy)：** Windows 运行一次 `추가엔진_설치.bat`，macOS/Linux 运行 `brew install nuclei trivy` 即可自动接入（未安装时内置 OSV CVE 扫描自动生效）。
@@ -108,7 +108,7 @@ npm test    # Run 21 automated unit tests
 ### 主な機能（3タブ構成）
 1. **第1段階 5秒診断（非侵襲・読み取り専用）:** SSL/TLS 期限・暗号強度、HTTPS 自動転送、セキュリティヘッダー(HSTS/CSP/X-Frame-Options/nosniff)、Cookie・CORS、メールなりすまし対策(SPF/DMARC)、HTML 混在コンテンツ・API キー露出・旧版 jQuery/CMS・`robots.txt` を診断し、修正依頼文と PDF レポートを生成。
 2. **第2段階 精密診断（所有権認証済みドメイン専用）：** DNS TXT / HTML メタタグ / `.well-known` 認証と監査ログ記録後に実行。**全ページ BFS クローラー（SPA 自動描画・URL パターン重複排除・1回限りセッション Cookie）** + **Nuclei** + **Trivy (GitHub / .zip)** + **Strix AI**（Trivy 未導入時も ZIP は内蔵 OSV CVE + 静的チェックに自動フォールバック）を重複なく連携し、過去履歴比較と **SARIF 2.1.0** 出力に対応。
-3. **GitHub ダウンロード前安全チェック：** コード実行・シンボリックリンク・パストラバーサルを遮断し、`postinstall`/`setup.py` フック、`curl | bash`、難読化 PowerShell/`eval`、Webhook 送信、認証情報アクセス、**フレームワーク危険設定（TLS 検証無効化・CORS/Cookie・DEBUG）**、同梱実行ファイル、**内蔵 OSV ロックファイル CVE 検査（Trivy 不要で無料動作）**および Trivy 検査を実行。
+3. **GitHub ダウンロード前安全チェック：** コード実行・シンボリックリンク・パストラバーサルを遮断し、`postinstall`/`setup.py` フック、`curl | bash`、難読化 PowerShell/`eval`、Webhook 送信、認証情報アクセス、**フレームワーク危険設定（Vite `VITE_*`・Wrangler `vars`・Nginx `autoindex`・Spring Actuator・Express/Flask・TLS/CORS/Cookie）**、同梱実行ファイル、**内蔵 OSV 14種ロックファイル CVE 検査（Trivy 不要で無料動作）**および Trivy 検査を実行。
 
 > **OS別補足**
 > - **オプションエンジン (Nuclei · Trivy)：** Windows は `추가엔진_설치.bat` を1回実行、macOS・Linux は `brew install nuclei trivy` で自動連携します（未導入でも内蔵 OSV CVE 検査が自動動作します）。

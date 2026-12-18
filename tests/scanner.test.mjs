@@ -179,4 +179,6 @@ test('detectPlatform / analyzeHtmlPassive / analyzeRobotsTxt / generateVerificat
   assert.deepEqual(analyzeRobotsTxt('Disallow: /phpmyadmin\nDisallow: /public\n').exposedPaths, ['/phpmyadmin']);
   assert.equal(analyzeHtmlPassive('<img src="http://example.com/a.png">').mixedMedia.length, 1);
   assert.match(generateVerificationToken('myshop.co.kr'), /^smb-sec-verify=[a-f0-9]{16}$/);
+  assert.match(analyzeHtmlPassive('<script type="module" src="/@vite/client"></script>').exposedDevServer || '', /Vite/);
+  assert.equal(analyzeHtmlPassive('<script type="module" src="/assets/index.js"></script>').exposedDevServer, null);
 });

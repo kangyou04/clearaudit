@@ -424,6 +424,11 @@ export function analyzeHtmlPassive(html = '') {
   const genMatch = text.match(/<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)["']/i);
   const generator = genMatch ? genMatch[1].trim() : null;
 
+  // Exposed Vite dev server in production (/@vite/client)
+  const exposedDevServer = /<script[^>]+src=["'][^"']*\/@vite\/client["']/i.test(text)
+    ? 'Vite 개발 서버 (/@vite/client)'
+    : null;
+
   return {
     mixedScripts,
     mixedMedia,
@@ -431,6 +436,7 @@ export function analyzeHtmlPassive(html = '') {
     exposedSecrets,
     outdatedLibs,
     generator,
+    exposedDevServer,
   };
 }
 
@@ -838,8 +844,19 @@ export function evaluateFindings({
     });
   }
 
-  // 9. Outdated Client Library & CMS Generator Disclosure
-  if (htmlAnalysis.outdatedLibs.length > 0) {
+  // 9. Outdated Client Library, Exposed Dev Server & CMS Generator Disclosure
+  if (htmlAnalysis.exposedDevServer) {
+    score -= 15;
+    checks.push({
+      id: 'outdated-libs',
+      category: '구버전 라이브러리 · 개발 서버 노출',
+      status: 'fail',
+      statusLabel: '위험',
+      summary: `운영 주소에 ${htmlAnalysis.exposedDevServer}가 외부 노출되어 있습니다!`,
+      detail: 'Vite 개발 서버가 외부에 노출되면 최근 공개된 인코딩 우회 취약점 등을 통해 서버 내부 파일 유출·RCE 위험이 있습니다.',
+      fixGuide: '개발 서버(vite dev) 외부 노출을 즉시 중단하고, `vite build`로 생성한 정적 프로덕션 빌드만 배포해 주세요.',
+    });
+  } else if (htmlAnalysis.outdatedLibs.length > 0) {
     score -= 8;
     checks.push({
       id: 'outdated-libs',

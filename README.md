@@ -24,7 +24,7 @@
 ### 핵심 기능 (3개 탭)
 1. **1단계 5초 검진 (비침투 · 읽기 전용):** SSL/TLS 만료·암호화, HTTPS 자동 전환, Observatory 기준 보안 헤더(HSTS/CSP/X-Frame-Options/nosniff), 쿠키·CORS, 이메일 사칭 방지(SPF·DMARC), HTML 혼합 콘텐츠·API 키 노출·구버전 jQuery/CMS·`robots.txt` 점검, **플랫폼별 외주사 요청 문구 + A4 PDF 인쇄**
 2. **2단계 정밀 진단 (소유권 인증 전용):** DNS TXT / HTML 메타태그 / `.well-known` 인증 + 동의 감사 로그 후 실행. **전체 페이지 BFS 크롤러(SPA 자동 렌더링 · URL 패턴 중복 제거 · 1회용 세션 쿠키)** + 선택 엔진(**Nuclei**, **Trivy GitHub/.zip**, **Strix AI**) 중복 제거 연동 · **Trivy 미설치 시 ZIP 업로드 내장 OSV CVE + 정적 보안 자동 폴백** · 이전 이력 비교 · **SARIF 2.1.0** 내보내기
-3. **GitHub 사전 점검 (다운 전 안전 확인):** 코드 실행·심볼릭 링크·경로 탈출 차단 하에 `postinstall`/`setup.py` 훅, `curl | bash`, 인코딩 PowerShell, 난독화 `eval`, 웹훅 유출, 자격증명 접근, **프레임워크 위험 설정(Vite `VITE_*`·Wrangler `vars`·Nginx `autoindex`·Spring Actuator·Express/Flask 세션·TLS/CORS/쿠키)**, 숨은 실행파일(`.exe`/`.bat`/`.ps1`), **내장 OSV 14종 락파일 CVE 점검(Trivy 없이 무료 동작)** 및 Trivy 검사
+3. **GitHub 사전 점검 (다운 전 안전 확인):** 코드 실행·심볼릭 링크·경로 탈출 차단 하에 `postinstall`/`setup.py` 훅, `curl | bash`, 인코딩 PowerShell, 난독화 `eval`, 웹훅 유출, 자격증명 접근, **프레임워크 위험 설정(Vite `VITE_*`·개발서버 외부노출·ASP.NET `machineKey`·Wrangler `vars`·Nginx `autoindex`·Spring Actuator·Express/Flask 세션·TLS/CORS/쿠키)**, 숨은 실행파일(`.exe`/`.bat`/`.ps1`), **내장 OSV 14종 락파일 CVE 점검(Trivy 없이 무료 동작)** 및 Trivy 검사
 
 > **OS별 추가 안내**
 > - **선택 엔진 (Nuclei · Trivy):** Windows는 `추가엔진_설치.bat` 1회 실행, macOS·Linux는 `brew install nuclei trivy`로 설치하면 자동 연동됩니다. *(미설치 시에도 내장 OSV CVE 스캐너가 자동 동작합니다.)*
@@ -50,7 +50,7 @@
 ### Features (3 Tabs)
 1. **Stage 1 — 5-Second Passive Check:** Non-intrusive SSL/TLS, HTTPS redirect, Mozilla Observatory-aligned headers, cookies/CORS, SPF/DMARC, HTML mixed content, client API key leaks, outdated jQuery/CMS, `robots.txt` leaks, platform-tailored fix requests, and printable A4 PDF reports.
 2. **Stage 2 — Authorized Deep Audit:** Requires verified domain ownership (DNS TXT, HTML meta tag, or `.well-known` file) and legal consent logging. Runs Full-Site BFS Crawler (auto Chrome/Edge headless SPA rendering, URL pattern dedup, optional 1-time in-memory session cookie) + **Nuclei (MIT)** + **Trivy (Apache-2.0, GitHub or .zip)** + **Built-in OSV Lockfile CVE & Static Fallback (when Trivy is not installed)** + **Strix AI (Apache-2.0)** with cross-engine deduplication, before/after history diff, and **SARIF 2.1.0** export.
-3. **GitHub Pre-Download Safety Check:** Read-only static check (zero code execution, git hooks/symlinks/path-escape blocked) for `postinstall`/`setup.py` hooks, remote pipe-to-shell, encoded PowerShell, obfuscated `eval`, Discord/Telegram webhooks, credential paths, **framework security misconfigurations (Vite `VITE_*` secrets, Cloudflare Wrangler `vars`, Nginx `autoindex`, Spring Actuator `*`, Express/Flask session secrets, TLS/CORS/cookie/DEBUG)**, bundled executables, **built-in OSV 14-format lockfile CVE scan (works without Trivy)**, and optional Trivy scan.
+3. **GitHub Pre-Download Safety Check:** Read-only static check (zero code execution, git hooks/symlinks/path-escape blocked) for `postinstall`/`setup.py` hooks, remote pipe-to-shell, encoded PowerShell, obfuscated `eval`, Discord/Telegram webhooks, credential paths, **framework security misconfigurations (Vite `VITE_*` secrets & exposed dev server, ASP.NET hardcoded `machineKey`, Cloudflare Wrangler `vars`, Nginx `autoindex`, Spring Actuator `*`, Express/Flask session secrets, TLS/CORS/cookie/DEBUG)**, bundled executables, **built-in OSV 14-format lockfile CVE scan (works without Trivy)**, and optional Trivy scan.
 
 ```bash
 npm start   # Start local server (http://127.0.0.1:4180)

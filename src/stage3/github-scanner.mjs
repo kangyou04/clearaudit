@@ -26,7 +26,7 @@ const EXECUTABLE_EXTENSIONS = new Set([
 const CODE_EXTENSIONS = new Set([
   '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.sh', '.bash', '.zsh',
   '.ps1', '.bat', '.cmd', '.rb', '.php', '.go', '.rs', '.java', '.yml', '.yaml',
-  '.json', '.jsonc', '.toml', '.conf', '.properties', '.xml',
+  '.json', '.jsonc', '.toml', '.conf', '.properties', '.xml', '.config',
 ]);
 
 const SUSPICIOUS_PATTERNS = [
@@ -133,6 +133,22 @@ const SUSPICIOUS_PATTERNS = [
     title: 'Express/Flask 세션 시크릿 평문 하드코딩 감지',
     rx: /(?:app\.secret_key\s*=\s*['"](?!changeme|dev|test|example)[^'"]{6,}['"]|session\s*\(\s*\{[^}]{0,200}\bsecret\s*:\s*['"](?!changeme|dev|test|example)[^'"]{6,}['"])/i,
     remediation: '세션 서명 키가 코드에 노출되면 세션 위조가 가능합니다. process.env 또는 os.environ 환경변수에서 불러오세요.',
+  },
+  {
+    id: 'vite-dev-server-exposed',
+    severity: 'high',
+    category: '프레임워크 보안 설정 결함',
+    title: 'Vite 개발 서버 외부 바인딩(host: 0.0.0.0 / true) 또는 fs.strict 비활성화 감지',
+    rx: /(?:server\s*:\s*\{[\s\S]{0,260}\bhost\s*:\s*(?:true|['"]0\.0\.0\.0['"])|fs\s*:\s*\{[\s\S]{0,120}\bstrict\s*:\s*false\b|vite(?:\s+dev)?[^\n"'`]{0,60}--host(?:\s+0\.0\.0\.0)?\b)/i,
+    remediation: 'Vite 개발 서버를 외부(0.0.0.0)에 노출하거나 fs.strict를 끄면 로컬 파일 유출·RCE 위험이 있습니다. 로컬 개발 시 127.0.0.1로 제한하고 운영은 vite build 결과만 배포하세요.',
+  },
+  {
+    id: 'aspnet-hardcoded-machinekey',
+    severity: 'high',
+    category: '프레임워크 보안 설정 결함',
+    title: 'ASP.NET web.config에 고정 machineKey(validationKey/decryptionKey) 하드코딩 감지',
+    rx: /<machineKey\b[^>]{0,400}(?:validationKey|decryptionKey)\s*=\s*["'](?!AutoGenerate)[A-Fa-f0-9]{16,}["']/i,
+    remediation: '공개·유출된 machineKey는 ViewState 역직렬화 RCE(NemesIIS 등)에 악용됩니다. 최신 .NET/IIS 보안 패치를 적용하고 machineKey를 즉시 재발급하세요.',
   },
 ];
 

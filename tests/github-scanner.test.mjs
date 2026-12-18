@@ -148,6 +148,21 @@ test('scanSourceContent: Vite, Cloudflare Wrangler, Nginx, Spring Boot, Express/
   assert.equal(safeWrangler.length, 0);
   const safeFlask = scanSourceContent('app.py', "app.secret_key = os.environ['SECRET_KEY']");
   assert.equal(safeFlask.length, 0);
+
+  const viteExposed = scanSourceContent('vite.config.ts', "export default { server: { host: '0.0.0.0', fs: { strict: false } } };");
+  assert.ok(viteExposed.some((f) => f.title.includes('Vite 개발 서버')));
+
+  const machineKeyHit = scanSourceContent(
+    'web.config',
+    '<system.web><machineKey validationKey="C50B3C89CB21F4F1422FF158A5B42D0E8DB8CB5CDA1742572A487D9401E34002" decryptionKey="8A9BE8FD67AF6979E7D20198CFEA50DD3D3799C77AF2B72F" /></system.web>'
+  );
+  assert.ok(machineKeyHit.some((f) => f.title.includes('machineKey')));
+
+  const safeMachineKey = scanSourceContent(
+    'web.config',
+    '<system.web><machineKey validationKey="AutoGenerate,IsolateApps" decryptionKey="AutoGenerate,IsolateApps" /></system.web>'
+  );
+  assert.equal(safeMachineKey.length, 0);
 });
 
 test('osv-dep-scanner: 확장된 6종 락파일(poetry, uv, Pipfile, bun, pom.xml, gradle.lockfile)을 정확히 파싱한다', () => {

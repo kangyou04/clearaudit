@@ -9,10 +9,14 @@ echo     이 설치 없이도 바로 작동합니다.
 echo ============================================================
 echo.
 
-echo [1/2] Nuclei 최신 버전 다운로드 중 (MIT, 무료)...
-powershell -NoProfile -Command "$d='tools\nuclei'; New-Item -ItemType Directory -Force -Path $d | Out-Null; $r=Invoke-RestMethod 'https://api.github.com/repos/projectdiscovery/nuclei/releases/latest' -Headers @{'User-Agent'='OwnerSecCheck'}; $a=$r.assets | Where-Object {$_.name -match 'windows_amd64\.zip$'} | Select-Object -First 1; Invoke-WebRequest $a.browser_download_url -OutFile \"$d\n.zip\"; Expand-Archive \"$d\n.zip\" -DestinationPath $d -Force; Remove-Item \"$d\n.zip\" -Force"
+echo [1/2] Nuclei 설치 및 최신 CVE 보안 템플릿 갱신 중 (MIT, 무료)...
+if not exist "tools\nuclei\nuclei.exe" (
+  powershell -NoProfile -Command "$d='tools\nuclei'; New-Item -ItemType Directory -Force -Path $d | Out-Null; $r=Invoke-RestMethod 'https://api.github.com/repos/projectdiscovery/nuclei/releases/latest' -Headers @{'User-Agent'='OwnerSecCheck'}; $a=$r.assets | Where-Object {$_.name -match 'windows_amd64\.zip$'} | Select-Object -First 1; Invoke-WebRequest $a.browser_download_url -OutFile \"$d\n.zip\"; Expand-Archive \"$d\n.zip\" -DestinationPath $d -Force; Remove-Item \"$d\n.zip\" -Force"
+) else (
+  echo - Nuclei가 이미 설치되어 있어 최신 CVE 템플릿만 빠르게 업데이트합니다.
+)
 if exist "tools\nuclei\nuclei.exe" (
-  echo Nuclei 보안 템플릿 내려받는 중 (약 2~3분 소요)...
+  echo Nuclei 최신 보안 템플릿(CVE) 내려받는 중...
   tools\nuclei\nuclei.exe -update-templates -ud tools\nuclei-templates
 )
 
